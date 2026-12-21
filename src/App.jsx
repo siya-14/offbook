@@ -1126,7 +1126,7 @@ function LibraryDashboard({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b-[2px] border-dashed border-[#5B4250]/30">
           <div>
             <h1 className="text-2xl font-extrabold text-[#4A3842] tracking-tight">
-              Script Library
+              SCRIPT LIBRARY
             </h1>
             <p className="text-sm text-[#6E5664] mt-0.5">
               100% local & private. Saved inside your browser storage—pick a script to rehearse!
@@ -2040,8 +2040,11 @@ function RehearsalStudio({ script, voices, kokoroStatus, onUpdateScript, onEditC
           if (prev <= 1) {
             clearInterval(timerRef.current);
             timerRef.current = null;
+            if (mode === 'prompted') {
+              setIsRevealed(true);
+            }
             if (autoAdvance) {
-              setTimeout(() => handleNextLine(), 50);
+              setTimeout(() => handleNextLine(), 550);
             }
             return 0;
           }
@@ -2294,7 +2297,8 @@ function RehearsalStudio({ script, voices, kokoroStatus, onUpdateScript, onEditC
 
             let displayText = ln.text;
             let isHidden = false;
-            if (isUserTurn && mode !== 'read' && !(isActive && isRevealed)) {
+            const isPastInPrompt = mode === 'prompted' && idx < currentIndex;
+            if (isUserTurn && mode !== 'read' && !(isActive && isRevealed) && !isPastInPrompt) {
               if (mode === 'prompted') {
                 displayText = makePromptHint(ln.text);
                 isHidden = true;
