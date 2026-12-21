@@ -478,7 +478,7 @@ function calculateProgress(script) {
 // ============================================================================
 
 export default function App() {
-  const [view, setView] = useState('library'); // 'library' | 'importer' | 'cast' | 'studio'
+  const [view, setView] = useState('library'); // 'library' | 'importer' | 'cast' | 'studio' | 'guide' 
 
   const [scripts, setScripts] = useState(() => {
     try {
@@ -526,6 +526,14 @@ export default function App() {
       console.error('Failed to save consent:', e);
     }
   }, [consent]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(scripts));
+    } catch (e) {
+      console.error('Failed to save scripts:', e);
+    }
+  }, [scripts]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -798,6 +806,13 @@ export default function App() {
               color="bg-[#FFE08A]"
               icon={Play}
             />
+              <TaskbarTab
+              active={view === 'guide'}
+              onClick={() => setView('guide')}
+              label="GUIDE"
+              color="bg-[#FFD6BA]"
+              icon={Info}
+            />
           </nav>
 
           {/* Privacy Guard Badge */}
@@ -807,8 +822,8 @@ export default function App() {
             title="Privacy Guard & Data Controls"
           >
             <ShieldCheck className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
-            <span className="hidden sm:inline">LOCAL • PRIVATE</span>
-            <span className="sm:hidden">SAFE</span>
+            <span className="hidden sm:inline">SAFETY • PRIVACY</span>
+            <span className="sm:hidden">PRIVACY</span>
           </button>
         </div>
 
@@ -830,6 +845,7 @@ export default function App() {
             label="PLAY"
             color="bg-[#FFE08A]"
           />
+          <MobileTab active={view === 'guide'} onClick={() => setView('guide')} label="HELP" color="bg-[#FFD6BA]" />
         </div>
       </header>
 
@@ -868,8 +884,15 @@ export default function App() {
             onClick={() => activeScript && setView('studio')}
           />
           <DesktopIcon
+            icon={Info}
+            label="GUIDE"
+            bg="bg-[#FFD6BA]"
+            active={view === 'guide'}
+            onClick={() => setView('guide')}
+          />
+          <DesktopIcon
             icon={ShieldCheck}
-            label="SAFE"
+            label="PRIVACY"
             bg="bg-[#B5E2FA]"
             active={privacyOpen}
             onClick={() => setPrivacyOpen(true)}
@@ -880,6 +903,14 @@ export default function App() {
         <main className="flex-1 min-w-0">
           {(() => {
             switch (view) {
+              case 'guide':
+                return (
+                  <HowToUseGuide
+                    onGoToLibrary={() => setView('library')}
+                    onNewScript={() => setView('importer')}
+                  />
+                );
+
               case 'library':
                 return (
                   <LibraryDashboard
@@ -1106,6 +1137,80 @@ function DesktopIcon({ icon: Icon, label, bg, active, disabled, onClick }) {
 }
 
 // ============================================================================
+// VIEW 0: HOW TO USE GUIDE
+// ============================================================================
+
+function HowToUseGuide({ onGoToLibrary, onNewScript }) {
+  const steps = [
+    {
+      title: '1. Import Your Script',
+      color: 'bg-[#FFC2D4]',
+      body: 'Open IMPORT and paste raw dialogue (e.g., MAYA: Hello! or screenplay ALL-CAPS format) or upload a .txt file from Google Docs. Everything is parsed and saved 100% locally in your browser.',
+    },
+    {
+      title: '2. Pick Your Role & Voices',
+      color: 'bg-[#C8C6FF]',
+      body: 'In VOICES, click SET AS ME on your character. Distinct default English voices are assigned automatically: you can preview, adjust pitch/rate, or opt in to download local Kokoro-82M AI voices.',
+    },
+    {
+      title: '3. Rehearse in Studio',
+      color: 'bg-[#FFE08A]',
+      body: 'Choose Read (full text), Prompt (first words + blanks that fill in when you click, finish, or run out of time), or Blind (hidden line). Toggle Auto-Next: ON to skip pressing Done after your timer.',
+    },
+    {
+      title: '4. Pro Tips & Shortcuts',
+      color: 'bg-[#B8F2E6]',
+      body: 'Turn on Cue-Line Focus in Settings to hear only the last 5 words before your turn. Flag tricky lines to drill them later. Keyboard shortcuts: Space = Done/Next, H = Peek/Hide, R = Previous line.',
+    },
+  ];
+
+  return (
+    <RetroWindow title="HOW_TO_USE.TXT" barColor="bg-[#FFD6BA]" icon={Info}>
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b-[2px] border-dashed border-[#5B4250]/30">
+          <div>
+            <h1 className="text-2xl font-extrabold text-[#4A3842] tracking-tight">
+              HOW TO USE OFFBOOK
+            </h1>
+            <p className="text-sm text-[#6E5664] mt-0.5">
+              Quick-start guide for rehearsing lines 100% locally and privately.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <RetroButton onClick={onGoToLibrary} color="bg-[#B8F2E6]" className="px-3.5 py-2">
+              Open Library
+            </RetroButton>
+            <RetroButton onClick={onNewScript} color="bg-[#FFC2D4]" className="px-3.5 py-2">
+              New Script
+            </RetroButton>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {steps.map((step) => (
+            <div
+              key={step.title}
+              className="rounded-2xl bg-[#FFFDF9] border-[2.5px] border-[#5B4250] shadow-[3px_3px_0px_#5B4250] overflow-hidden"
+            >
+              <div className={`px-3.5 py-2 border-b-[2.5px] border-[#5B4250] ${step.color}`}>
+                <h2 className="font-mono font-bold text-xs uppercase tracking-wider text-[#4A3842]">
+                  {step.title}
+                </h2>
+              </div>
+              <p className="p-4 text-sm text-[#4A3842] leading-relaxed">{step.body}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="rounded-xl bg-[#E8FBF6] border-[2.5px] border-[#5B4250] p-4 text-xs sm:text-sm text-[#4A3842] leading-relaxed">
+          <strong>Auto-Save &amp; Privacy:</strong> Your scripts and progress are automatically saved inside this browser’s local storage. Open <strong>LOCAL • PRIVATE</strong> in the top-right corner anytime to export a JSON backup or wipe all data.
+        </div>
+      </div>
+    </RetroWindow>
+  );
+}
+
+// ============================================================================
 // VIEW 1: LIBRARY DASHBOARD
 // ============================================================================
 
@@ -1126,10 +1231,10 @@ function LibraryDashboard({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b-[2px] border-dashed border-[#5B4250]/30">
           <div>
             <h1 className="text-2xl font-extrabold text-[#4A3842] tracking-tight">
-              SCRIPT LIBRARY
+              Your Scripts
             </h1>
             <p className="text-sm text-[#6E5664] mt-0.5">
-              100% local & private. Saved inside your browser storage—pick a script to rehearse!
+              Pick a script to rehearse!
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -1353,7 +1458,7 @@ function ScriptImporter({ voices = [], onSaveScript, onCancel }) {
       <div className="space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-extrabold text-[#4A3842]">Import English Script</h1>
+            <h1 className="text-2xl font-extrabold text-[#4A3842]">Import Script</h1>
             <p className="text-sm text-[#6E5664] mt-0.5">
               Paste raw text or upload a <code className="font-mono font-bold px-1 rounded bg-[#FFE08A]/60">.txt</code> file exported from Google Docs.
             </p>
@@ -1585,7 +1690,7 @@ function CastVoiceManager({
               {script.title}
             </span>
             <h1 className="text-2xl font-extrabold text-[#4A3842] mt-1.5">
-              Cast & Local Voices
+              Cast & Character Voices
             </h1>
             <p className="text-sm text-[#6E5664] mt-0.5">
               Give each character a distinct browser voice, pitch, and pace.
@@ -1606,7 +1711,7 @@ function CastVoiceManager({
         <div className="rounded-xl bg-[#B8F2E6]/50 border-[2.5px] border-[#5B4250] px-4 py-3 flex items-start gap-3 text-sm text-[#4A3842]">
           <ShieldCheck className="w-5 h-5 shrink-0 mt-0.5 stroke-[2.5]" />
           <p>
-            <strong>100% Local Speech Engine:</strong> Both your browser’s built-in <code className="font-mono font-bold px-1 rounded bg-[#FFFDF9] border border-[#5B4250]/40">SpeechSynthesis</code> and optional <strong>Kokoro-82M</strong> AI voices run entirely on your device. No script text ever leaves this browser.
+            <strong>Speech Engine:</strong> You can use your browser’s built-in text-to-speech or <strong>Kokoro-82M</strong> AI voices that sound more natural.
           </p>
         </div>
 
@@ -1634,7 +1739,7 @@ function CastVoiceManager({
                 ? `CACHING ${kokoroProgress.percent}%`
                 : kokoroStatus === 'error'
                 ? 'FALLBACK MODE'
-                : 'OPT-IN · LOCAL ONLY'}
+                : 'FREE'}
             </span>
           </div>
 
@@ -1642,7 +1747,7 @@ function CastVoiceManager({
             {kokoroStatus === 'idle' && (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <p className="text-xs sm:text-sm text-[#4A3842] leading-relaxed">
-                  Upgrade from system voices to <strong>12 curated human-like English AI voices</strong> (US &amp; UK) powered locally by WebGPU/WASM. One-time ~92 MB browser cache.
+                Try upgrading from system voices to <strong>12 curated human-like English AI voices</strong> (US &amp; UK). 
                 </p>
                 <RetroButton
                   onClick={onRequestKokoroDownload}
@@ -1864,7 +1969,7 @@ function CastVoiceManager({
           })}
         </div>
 
-        {/* Phase 3 Consent Gate Card */}
+        {/* Phase 3 Consent Gate Card
         <div className="rounded-2xl bg-[#FFFBEF] border-[2.5px] border-dashed border-[#5B4250] p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-mono font-bold text-xs uppercase text-[#4A3842]">
@@ -1889,7 +1994,7 @@ function CastVoiceManager({
             />
             <span>Allow local-only mic checks when I enable Test Mode in Phase 3.</span>
           </label>
-        </div>
+        </div> */}
       </div>
     </RetroWindow>
   );
@@ -2506,7 +2611,7 @@ function PrivacyModal({
               className="mt-0.5 w-4 h-4 accent-[#5B4250]"
             />
             <span className="text-xs text-[#4A3842]">
-              Allow opt-in download of local <strong>Kokoro-82M</strong> AI voices (Phase 2) cached in-browser.
+              Allow opt-in download of local <strong>Kokoro-82M</strong> AI voices cached in-browser.
             </span>
           </label>
           <label className="flex items-start gap-3 p-3 rounded-xl bg-[#FFFBEF] border-[2px] border-[#5B4250] cursor-pointer">
@@ -2519,7 +2624,7 @@ function PrivacyModal({
               className="mt-0.5 w-4 h-4 accent-[#5B4250]"
             />
             <span className="text-xs text-[#4A3842]">
-              Allow local-only microphone checks for <strong>Whisper</strong> Test Mode (Phase 3), discarded immediately in RAM.
+              Allow local-only microphone checks for <strong>Whisper</strong> Test Mode, discarded immediately in RAM.
             </span>
           </label>
         </div>
