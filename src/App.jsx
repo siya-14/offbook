@@ -1162,69 +1162,382 @@ function DesktopIcon({ icon: Icon, label, bg, active, disabled, onClick }) {
 // ============================================================================
 
 function HowToUseGuide({ onGoToLibrary, onNewScript }) {
-  const steps = [
-    {
-      title: '1. Import Your Script',
-      color: 'bg-[#FFC2D4]',
-      body: 'Open IMPORT and paste raw dialogue (e.g., MAYA: Hello! or screenplay ALL-CAPS format) or upload a .txt file from Google Docs. Everything is parsed and saved 100% locally in your browser.',
+  const [demoMode, setDemoMode] = useState('prompted'); // 'read' | 'prompted' | 'blind'
+  const [demoRevealed, setDemoRevealed] = useState(false);
+
+  const demoLine = 'I will meet you at platform four.';
+  const demoMeta = {
+    read: {
+      label: 'Read',
+      bg: 'bg-[#B5E2FA]',
+      hint: 'Full line visible · great for first read',
     },
-    {
-      title: '2. Pick Your Role & Voices',
-      color: 'bg-[#C8C6FF]',
-      body: 'In VOICES, click SET AS ME on your character. Distinct default English voices are assigned automatically: you can preview, adjust pitch/rate, or opt in to download local Kokoro-82M AI voices.',
+    prompted: {
+      label: 'Prompt',
+      bg: 'bg-[#FFE08A]',
+      hint: 'First words only · tap line to peek',
     },
-    {
-      title: '3. Rehearse in Studio',
-      color: 'bg-[#FFE08A]',
-      body: 'Choose Read (full text), Prompt (first words + blanks that fill in when you click, finish, or run out of time), or Blind (hidden line). Toggle Auto-Next: ON to skip pressing Done after your timer.',
+    blind: {
+      label: 'Blind',
+      bg: 'bg-[#FFC2D4]',
+      hint: 'Hidden line · say it aloud, tap to check',
     },
-    {
-      title: '4. Pro Tips & Shortcuts',
-      color: 'bg-[#B8F2E6]',
-      body: 'Turn on Cue-Line Focus in Settings to hear only the last 5 words before your turn. Flag tricky lines to drill them later. Keyboard shortcuts: Space = Done/Next, H = Peek/Hide, R = Previous line.',
-    },
+  };
+
+  const flowSteps = [
+    { num: '1', label: 'Import', sub: 'Add a script', bg: 'bg-[#FFC2D4]', icon: Upload },
+    { num: '2', label: 'Voices', sub: 'Pick your role', bg: 'bg-[#C8C6FF]', icon: Users },
+    { num: '3', label: 'Studio', sub: 'Practice aloud', bg: 'bg-[#FFE08A]', icon: Play },
   ];
 
+  const handyTools = [
+    { icon: Flag, bg: 'bg-[#FFE08A]', title: 'Flag', desc: 'Save tricky lines to drill alone' },
+    { icon: Clock, bg: 'bg-[#B8F2E6]', title: 'Auto-Next', desc: 'Moves on after your timer' },
+    { icon: SlidersHorizontal, bg: 'bg-[#C8C6FF]', title: 'Cue Focus', desc: 'Plays just the last 5 words' },
+    { icon: Sparkles, bg: 'bg-[#FFC2D4]', title: 'Kokoro AI', desc: 'Optional natural-sounding voices' },
+  ];
+
+  const shortcuts = [
+    { keys: 'SPACE', icon: SkipForward, bg: 'bg-[#B8F2E6]', label: 'Done / Next' },
+    { keys: 'H', icon: Eye, bg: 'bg-[#FFE08A]', label: 'Peek / Hide' },
+    { keys: 'R', icon: SkipBack, bg: 'bg-[#C8C6FF]', label: 'Previous line' },
+  ];
+
+  const displayDemoText =
+    demoMode === 'read' || demoRevealed
+      ? demoLine
+      : demoMode === 'prompted'
+      ? makePromptHint(demoLine)
+      : 'Say your line aloud, then tap here to check!';
+
   return (
-    <RetroWindow title="HOW_TO_USE.TXT" barColor="bg-[#FFD6BA]" icon={Info}>
+    <RetroWindow title="QUICK_START.TXT" barColor="bg-[#FFD6BA]" icon={Info}>
       <div className="space-y-5">
+        {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b-[2px] border-dashed border-[#5B4250]/30">
           <div>
             <h1 className="text-2xl font-extrabold text-[#4A3842] tracking-tight">
-              HOW TO USE OFFBOOK
+              Start in 3 Easy Steps
             </h1>
             <p className="text-sm text-[#6E5664] mt-0.5">
-              Quick-start guide for rehearsing lines 100% locally and privately.
+              Learn your lines fast — no account needed.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <RetroButton onClick={onGoToLibrary} color="bg-[#B8F2E6]" className="px-3.5 py-2">
-              Open Library
+            <RetroButton onClick={onGoToLibrary} color="bg-[#B8F2E6]" hoverColor="hover:bg-[#9eead9]" className="px-3.5 py-2">
+              <FolderOpen className="w-4 h-4 stroke-[2.5]" />
+              <span>Open Library</span>
             </RetroButton>
-            <RetroButton onClick={onNewScript} color="bg-[#FFC2D4]" className="px-3.5 py-2">
-              New Script
+            <RetroButton onClick={onNewScript} color="bg-[#FFC2D4]" hoverColor="hover:bg-[#ffadc5]" className="px-3.5 py-2">
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <span>New Script</span>
             </RetroButton>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {steps.map((step) => (
-            <div
-              key={step.title}
-              className="rounded-2xl bg-[#FFFDF9] border-[2.5px] border-[#5B4250] shadow-[3px_3px_0px_#5B4250] overflow-hidden"
-            >
-              <div className={`px-3.5 py-2 border-b-[2.5px] border-[#5B4250] ${step.color}`}>
-                <h2 className="font-mono font-bold text-xs uppercase tracking-wider text-[#4A3842]">
-                  {step.title}
-                </h2>
-              </div>
-              <p className="p-4 text-sm text-[#4A3842] leading-relaxed">{step.body}</p>
-            </div>
-          ))}
+        {/* Visual 1 -> 2 -> 3 Journey Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-2.5">
+          {flowSteps.map((step, idx) => {
+            const StepIcon = step.icon;
+            return (
+              <React.Fragment key={step.num}>
+                <div className="flex items-center gap-3 rounded-2xl bg-[#FFFDF9] border-[2.5px] border-[#5B4250] shadow-[3px_3px_0px_#5B4250] px-3.5 py-2.5">
+                  <div className={`w-10 h-10 rounded-xl border-[2px] border-[#5B4250] ${step.bg} flex items-center justify-center shrink-0 relative`}>
+                    <StepIcon className="w-5 h-5 text-[#4A3842] stroke-[2.5]" />
+                    <span className="absolute -top-2 -left-2 w-5 h-5 rounded-full bg-[#FFFDF9] border-[2px] border-[#5B4250] font-mono font-bold text-[10px] flex items-center justify-center">
+                      {step.num}
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-mono font-bold text-xs uppercase text-[#4A3842]">
+                      {step.label}
+                    </div>
+                    <div className="text-xs text-[#6E5664] truncate">{step.sub}</div>
+                  </div>
+                </div>
+                {idx < flowSteps.length - 1 && (
+                  <ChevronRight className="w-5 h-5 text-[#5B4250] mx-auto hidden sm:block stroke-[3]" />
+                )}
+              </React.Fragment>
+            );
+          })}
         </div>
 
-        <div className="rounded-xl bg-[#E8FBF6] border-[2.5px] border-[#5B4250] p-4 text-xs sm:text-sm text-[#4A3842] leading-relaxed">
-          <strong>Auto-Save &amp; Privacy:</strong> Your scripts and progress are automatically saved inside this browser’s local storage. Open <strong>LOCAL • PRIVATE</strong> in the top-right corner anytime to export a JSON backup or wipe all data.
+        {/* Visual Cards: Step 1 & Step 2 */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Step 1: Add Script */}
+          <div className="rounded-2xl bg-[#FFFDF9] border-[2.5px] border-[#5B4250] shadow-[3px_3px_0px_#5B4250] overflow-hidden flex flex-col">
+            <div className="px-3.5 py-2 border-b-[2.5px] border-[#5B4250] bg-[#FFC2D4] flex items-center justify-between gap-2">
+              <span className="font-mono font-bold text-xs uppercase tracking-wider text-[#4A3842]">
+                1 · Add Your Script
+              </span>
+              <span className="font-mono font-bold text-[10px] uppercase px-2 py-0.5 rounded-md bg-[#FFFDF9] border-[2px] border-[#5B4250]">
+                IMPORT tab
+              </span>
+            </div>
+            <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
+              <p className="text-sm text-[#4A3842] font-medium">
+                Paste text or upload a <code className="font-mono font-bold px-1 rounded bg-[#FFE08A]/70">.txt</code> file.
+              </p>
+
+              {/* Mini Import Visual Mockup */}
+              <div className="rounded-xl bg-[#FFF5FA] border-[2px] border-dashed border-[#5B4250]/60 p-3 space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5 font-mono font-bold text-[10px] uppercase">
+                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FFFDF9] border-[2px] border-[#5B4250]">
+                    <FileText className="w-3 h-3 stroke-[2.5]" /> Paste
+                  </span>
+                  <span className="text-[#6E5664]">or</span>
+                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FFE08A] border-[2px] border-[#5B4250]">
+                    <Upload className="w-3 h-3 stroke-[2.5]" /> .txt file
+                  </span>
+                </div>
+                <div className="rounded-lg bg-[#FFFDF9] border-[2px] border-[#5B4250] p-2 space-y-1.5 text-xs">
+                  <div className="font-mono font-bold text-[9px] uppercase text-[#4A3842] bg-[#FFE08A]/60 px-1.5 py-0.5 rounded inline-block">
+                    SCENE 1
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded bg-[#FFC2D4] border border-[#5B4250] font-mono font-bold text-[9px]">
+                      MAYA
+                    </span>
+                    <span className="text-[#4A3842]">Ready to go?</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded bg-[#B8F2E6] border border-[#5B4250] font-mono font-bold text-[9px]">
+                      ARTHUR
+                    </span>
+                    <span className="text-[#4A3842]">Right behind you!</span>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={onNewScript}
+                className="self-start inline-flex items-center gap-1 font-mono font-bold text-[11px] uppercase px-2.5 py-1 rounded-lg bg-[#FFC2D4] hover:bg-[#ffadc5] border-[2px] border-[#5B4250] cursor-pointer active:translate-x-[1px] active:translate-y-[1px]"
+              >
+                <Plus className="w-3 h-3 stroke-[3]" />
+                <span>Add a script</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Step 2: Pick Your Role */}
+          <div className="rounded-2xl bg-[#FFFDF9] border-[2.5px] border-[#5B4250] shadow-[3px_3px_0px_#5B4250] overflow-hidden flex flex-col">
+            <div className="px-3.5 py-2 border-b-[2.5px] border-[#5B4250] bg-[#C8C6FF] flex items-center justify-between gap-2">
+              <span className="font-mono font-bold text-xs uppercase tracking-wider text-[#4A3842]">
+                2 · Pick Your Role
+              </span>
+              <span className="font-mono font-bold text-[10px] uppercase px-2 py-0.5 rounded-md bg-[#FFFDF9] border-[2px] border-[#5B4250]">
+                VOICES tab
+              </span>
+            </div>
+            <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
+              <p className="text-sm text-[#4A3842] font-medium">
+                Tap <strong>SET AS ME</strong> on your character.
+              </p>
+
+              {/* Mini Voices Visual Mockup */}
+              <div className="space-y-2">
+                <div className="rounded-xl bg-[#FFF5FA] border-[2px] border-[#5B4250] px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-full bg-[#FFC2D4] border-[2px] border-[#5B4250] font-mono font-bold text-[10px]">
+                      MAYA
+                    </span>
+                    <span className="text-[11px] font-medium text-[#6E5664]">You speak</span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-lg bg-[#FFE08A] border-[2px] border-[#5B4250] font-mono font-bold text-[9px]">
+                    MY ROLE ★
+                  </span>
+                </div>
+
+                <div className="rounded-xl bg-[#FFFDF9] border-[2px] border-[#5B4250]/60 px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-full bg-[#B8F2E6] border-[2px] border-[#5B4250] font-mono font-bold text-[10px]">
+                      ARTHUR
+                    </span>
+                    <span className="text-[11px] font-medium text-[#6E5664]">App reads</span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#B5E2FA] border-[2px] border-[#5B4250] font-mono font-bold text-[9px]">
+                    <Volume2 className="w-3 h-3 stroke-[2.5]" /> TEST
+                  </span>
+                </div>
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6E5664]">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#4A3842] shrink-0 stroke-[2.5]" />
+                <span>Voices are picked automatically for you.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Step 3: Interactive 3-Mode Practice Tryout */}
+        <div className="rounded-2xl bg-[#FFFDF9] border-[2.5px] border-[#5B4250] shadow-[3px_3px_0px_#5B4250] overflow-hidden">
+          <div className="px-3.5 py-2 border-b-[2.5px] border-[#5B4250] bg-[#FFE08A] flex items-center justify-between gap-2">
+            <span className="font-mono font-bold text-xs uppercase tracking-wider text-[#4A3842]">
+              3 · Try the 3 Practice Modes
+            </span>
+            <span className="font-mono font-bold text-[10px] uppercase px-2 py-0.5 rounded-md bg-[#FFFDF9] border-[2px] border-[#5B4250]">
+              STUDIO tab
+            </span>
+          </div>
+
+          <div className="p-4 space-y-3.5">
+            {/* Mode Switcher Bar */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-1 bg-[#F4EFF2] p-1 rounded-xl border-[2px] border-[#5B4250] self-start">
+                {(['read', 'prompted', 'blind']).map((m) => (
+                  <button
+                    key={m}
+                    onClick={() => {
+                      setDemoMode(m);
+                      setDemoRevealed(false);
+                    }}
+                    className={`px-3 py-1 rounded-lg font-mono font-bold text-xs uppercase transition-all cursor-pointer ${
+                      demoMode === m
+                        ? `${demoMeta[m].bg} text-[#4A3842] border-[2px] border-[#5B4250] shadow-[1px_1px_0px_#5B4250]`
+                        : 'text-[#6E5664] border-[2px] border-transparent hover:text-[#4A3842]'
+                    }`}
+                  >
+                    {demoMeta[m].label}
+                  </button>
+                ))}
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6E5664]">
+                <span className="font-mono font-bold text-[10px] uppercase px-2 py-0.5 rounded-md bg-[#F4EFF2] border border-[#5B4250]/40 text-[#4A3842]">
+                  {demoMode === 'read' ? 'Easy' : demoMode === 'prompted' ? 'Medium' : 'Hard'}
+                </span>
+                <span>{demoMeta[demoMode].hint}</span>
+              </span>
+            </div>
+
+            {/* Interactive Sample Dialogue Card */}
+            <button
+              type="button"
+              onClick={() => {
+                if (demoMode !== 'read') setDemoRevealed((r) => !r);
+              }}
+              className={`w-full text-left rounded-2xl p-4 border-[2.5px] border-[#5B4250] bg-[#FFF0F6] shadow-[3px_3px_0px_#5B4250] transition-all ${
+                demoMode !== 'read' ? 'cursor-pointer hover:-translate-y-0.5' : 'cursor-default'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-full font-mono font-bold text-[11px] uppercase bg-[#FFC2D4] border-[2px] border-[#5B4250]">
+                    MAYA
+                  </span>
+                  <span className="font-mono font-bold text-[10px] uppercase px-2 py-0.5 rounded-md bg-[#FFE08A] border-[2px] border-[#5B4250]">
+                    ★ You
+                  </span>
+                </div>
+                {demoMode !== 'read' && (
+                  <span className="inline-flex items-center gap-1 font-mono font-bold text-[10px] uppercase px-2 py-0.5 rounded-lg bg-[#FFFDF9] border-[2px] border-[#5B4250]">
+                    {demoRevealed ? (
+                      <>
+                        <EyeOff className="w-3 h-3 stroke-[2.5]" /> Hide
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="w-3 h-3 stroke-[2.5]" /> Tap to peek
+                      </>
+                    )}
+                  </span>
+                )}
+              </div>
+              <p
+                className={`text-sm sm:text-base font-medium leading-relaxed ${
+                  demoMode !== 'read' && !demoRevealed
+                    ? 'font-mono text-[#7B6472]'
+                    : 'text-[#2D2128]'
+                }`}
+              >
+                {displayDemoText}
+              </p>
+            </button>
+
+            <div className="flex flex-wrap items-center justify-center gap-1.5 font-mono font-bold text-[10px] uppercase text-[#6E5664] pt-0.5">
+              <span className="px-2 py-0.5 rounded-md bg-[#B5E2FA] border border-[#5B4250] text-[#4A3842]">Read</span>
+              <ChevronRight className="w-3.5 h-3.5 stroke-[3]" />
+              <span className="px-2 py-0.5 rounded-md bg-[#FFE08A] border border-[#5B4250] text-[#4A3842]">Prompt</span>
+              <ChevronRight className="w-3.5 h-3.5 stroke-[3]" />
+              <span className="px-2 py-0.5 rounded-md bg-[#FFC2D4] border border-[#5B4250] text-[#4A3842]">Blind</span>
+              <span className="ml-1 font-sans font-medium normal-case text-xs text-[#6E5664]">
+                — move right as you memorize!
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Cheat Sheet: Handy Tools + Keyboard Shortcuts */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Handy Tools */}
+          <div className="rounded-2xl bg-[#FFFDF9] border-[2.5px] border-[#5B4250] shadow-[3px_3px_0px_#5B4250] overflow-hidden">
+            <div className="px-3.5 py-2 border-b-[2.5px] border-[#5B4250] bg-[#B8F2E6]">
+              <h2 className="font-mono font-bold text-xs uppercase tracking-wider text-[#4A3842]">
+                Handy Tools
+              </h2>
+            </div>
+            <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {handyTools.map((tool) => {
+                const ToolIcon = tool.icon;
+                return (
+                  <div
+                    key={tool.title}
+                    className="flex items-start gap-2.5 p-2 rounded-xl bg-[#FFFDF9] border-[2px] border-[#5B4250]/25"
+                  >
+                    <div className={`w-7 h-7 rounded-lg ${tool.bg} border-[2px] border-[#5B4250] flex items-center justify-center shrink-0`}>
+                      <ToolIcon className="w-3.5 h-3.5 text-[#4A3842] stroke-[2.5]" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-mono font-bold text-[11px] uppercase text-[#4A3842]">
+                        {tool.title}
+                      </div>
+                      <div className="text-[11px] text-[#6E5664] leading-snug">
+                        {tool.desc}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Keyboard Shortcuts */}
+          <div className="rounded-2xl bg-[#FFFDF9] border-[2.5px] border-[#5B4250] shadow-[3px_3px_0px_#5B4250] overflow-hidden">
+            <div className="px-3.5 py-2 border-b-[2.5px] border-[#5B4250] bg-[#FFD6BA]">
+              <h2 className="font-mono font-bold text-xs uppercase tracking-wider text-[#4A3842]">
+                Keyboard Shortcuts
+              </h2>
+            </div>
+            <div className="p-3.5 space-y-2.5">
+              {shortcuts.map((sc) => {
+                const ScIcon = sc.icon;
+                return (
+                  <div
+                    key={sc.keys}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FFF9FB] border-[2px] border-[#5B4250]/25"
+                  >
+                    <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-[#4A3842]">
+                      <ScIcon className="w-4 h-4 text-[#4A3842] stroke-[2.5]" />
+                      <span>{sc.label}</span>
+                    </span>
+                    <kbd
+                      className={`px-2.5 py-1 rounded-lg ${sc.bg} border-[2px] border-[#5B4250] shadow-[2px_2px_0px_#5B4250] font-mono font-bold text-[11px] text-[#4A3842]`}
+                    >
+                      {sc.keys}
+                    </kbd>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Short Privacy Strip */}
+        <div className="rounded-xl bg-[#E8FBF6] border-[2.5px] border-[#5B4250] px-4 py-3 flex items-center gap-2.5 text-xs sm:text-sm text-[#4A3842]">
+          <ShieldCheck className="w-5 h-5 shrink-0 stroke-[2.5]" />
+          <span>
+            Saved privately on your device. Tap <strong>SAFETY • PRIVACY</strong> anytime to back up or clear.
+          </span>
         </div>
       </div>
     </RetroWindow>
@@ -2165,7 +2478,7 @@ function RehearsalStudio({ script, voices, kokoroStatus, onUpdateScript, onEditC
           if (prev <= 1) {
             clearInterval(timerRef.current);
             timerRef.current = null;
-            if (mode === 'prompted') {
+            if (mode === 'prompted' || mode === 'blind') {
               setIsRevealed(true);
             }
             if (autoAdvance) {
@@ -2422,7 +2735,7 @@ function RehearsalStudio({ script, voices, kokoroStatus, onUpdateScript, onEditC
 
             let displayText = ln.text;
             let isHidden = false;
-            const isPastInPrompt = mode === 'prompted' && idx < currentIndex;
+            const isPastInPrompt = (mode === 'prompted' || mode === 'blind') && idx < currentIndex;
             if (isUserTurn && mode !== 'read' && !(isActive && isRevealed) && !isPastInPrompt) {
               if (mode === 'prompted') {
                 displayText = makePromptHint(ln.text);
@@ -2458,11 +2771,11 @@ function RehearsalStudio({ script, voices, kokoroStatus, onUpdateScript, onEditC
                 key={ln.id}
                 ref={isActive ? activeLineRef : null}
                 onClick={() => {
-                  if (isActive && isUserTurn && mode === 'prompted') {
+                  if (isActive && isUserTurn && (mode === 'prompted' || mode === 'blind')) {
                     setIsRevealed((r) => !r);
                   } else {
                     setCurrentIndex(idx);
-                    setIsRevealed(isUserTurn && mode === 'prompted');
+                    setIsRevealed(isUserTurn && (mode === 'prompted' || mode === 'blind'));
                   }
                 }}
                 className={`rounded-2xl p-4 sm:p-5 border-[2.5px] border-[#5B4250] cursor-pointer transition-all ${
