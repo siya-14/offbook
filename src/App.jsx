@@ -29,7 +29,108 @@ import {
   FolderOpen,
   Save,
   HardDrive,
+  Loader2,
+  Zap,
 } from 'lucide-react';
+
+// ============================================================================
+// INLINED LOCAL KOKORO-82M ENGINE (NO EXTERNAL FILE IMPORT NEEDED)
+// ============================================================================
+
+let ttsInstance = null;
+let isKokoroLoading = false;
+
+const KOKORO_ENGLISH_VOICES = [
+  { id: 'af_heart', label: 'Heart (US Female · Warm)', accent: 'US', gender: 'F' },
+  { id: 'af_bella', label: 'Bella (US Female · Bright)', accent: 'US', gender: 'F' },
+  { id: 'af_nicole', label: 'Nicole (US Female · Soft)', accent: 'US', gender: 'F' },
+  { id: 'af_sarah', label: 'Sarah (US Female · Clear)', accent: 'US', gender: 'F' },
+  { id: 'af_sky', label: 'Sky (US Female · Youthful)', accent: 'US', gender: 'F' },
+  { id: 'am_adam', label: 'Adam (US Male · Natural)', accent: 'US', gender: 'M' },
+  { id: 'am_michael', label: 'Michael (US Male · Deep)', accent: 'US', gender: 'M' },
+  { id: 'am_echo', label: 'Echo (US Male · Smooth)', accent: 'US', gender: 'M' },
+  { id: 'bf_emma', label: 'Emma (UK Female · Classic)', accent: 'UK', gender: 'F' },
+  { id: 'bf_isabella', label: 'Isabella (UK Female · Crisp)', accent: 'UK', gender: 'F' },
+  { id: 'bm_george', label: 'George (UK Male · Warm)', accent: 'UK', gender: 'M' },
+  { id: 'bm_lewis', label: 'Lewis (UK Male · Crisp)', accent: 'UK', gender: 'M' },
+];
+
+function isKokoroReady() {
+  return ttsInstance !== null;
+}
+
+function isWebGPUAvailable() {
+  return typeof navigator !== 'undefined' && 'gpu' in navigator;
+}
+
+async function loadKokoroModel(onProgress) {
+  if (ttsInstance) return ttsInstance;
+  if (isKokoroLoading) throw new Error('Model is already loading.');
+
+  isKokoroLoading = true;
+  try {
+    const { KokoroTTS } = await import('kokoro-js');
+    const device = isWebGPUAvailable() ? 'webgpu' : 'wasm';
+
+    ttsInstance = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
+      dtype: device === 'webgpu' ? 'fp32' : 'q8',
+      device,
+      progress_callback: (progress) => {
+        if (onProgress && typeof progress.progress === 'number') {
+          onProgress({
+            percent: Math.round(progress.progress),
+            status: progress.status || 'Downloading voice pack...',
+            file: progress.file || '',
+          });
+        }
+      },
+    });
+
+    return ttsInstance;
+  } finally {
+    isKokoroLoading = false;
+  }
+}
+
+async function speakWithKokoro(text, voiceId = 'af_heart', speed = 1.0) {
+  if (!ttsInstance) throw new Error('Kokoro model not loaded yet.');
+
+  const audio = await ttsInstance.generate(text, {
+    voice: voiceId,
+    speed,
+  });
+
+  const blob = audio.toBlob();
+  const url = URL.createObjectURL(blob);
+
+  return new Promise((resolve, reject) => {
+    const player = new Audio(url);
+    player.onended = () => {
+      URL.revokeObjectURL(url);
+      resolve();
+    };
+    player.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    };
+    player.play().catch((err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    });
+  });
+}
+
+async function clearKokoroCache() {
+  ttsInstance = null;
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    const keys = await caches.keys();
+    await Promise.all(
+      keys
+        .filter((k) => k.toLowerCase().includes('transformers') || k.toLowerCase().includes('kokoro'))
+        .map((k) => caches.delete(k))
+    );
+  }
+}
 
 // ============================================================================
 // CONSTANTS & SAMPLE DATA
@@ -57,9 +158,9 @@ const SAMPLE_SCRIPT = {
   updatedAt: new Date().toISOString(),
   myCharacter: 'MAYA',
   characters: [
-    { name: 'MAYA', colorIndex: 0, voiceURI: '', pitch: 1.08, rate: 1.0 },
-    { name: 'ARTHUR', colorIndex: 1, voiceURI: '', pitch: 0.9, rate: 0.95 },
-    { name: 'CONDUCTOR', colorIndex: 2, voiceURI: '', pitch: 0.82, rate: 1.05 },
+    { name: 'MAYA', colorIndex: 0, voiceURI: '', kokoroVoice: 'af_heart', useKokoro: false, pitch: 1.08, rate: 1.0 },
+    { name: 'ARTHUR', colorIndex: 1, voiceURI: '', kokoroVoice: 'am_adam', useKokoro: false, pitch: 0.9, rate: 0.95 },
+    { name: 'CONDUCTOR', colorIndex: 2, voiceURI: '', kokoroVoice: 'bm_george', useKokoro: false, pitch: 0.82, rate: 1.05 },
   ],
   scenes: [
     {
@@ -334,6 +435,8 @@ function parseRawScript(rawText) {
     name,
     colorIndex: idx % CHARACTER_COLORS.length,
     voiceURI: '',
+    kokoroVoice: KOKORO_ENGLISH_VOICES[idx % KOKORO_ENGLISH_VOICES.length]?.id || 'af_heart',
+    useKokoro: false,
     pitch: 1.0,
     rate: 1.0,
   }));
@@ -409,13 +512,12 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [voices, setVoices] = useState([]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(scripts));
-    } catch (e) {
-      console.error('Failed to save scripts:', e);
-    }
-  }, [scripts]);
+  // Phase 2: Kokoro-82M local AI voice pack state
+  const [kokoroStatus, setKokoroStatus] = useState(() =>
+    typeof isKokoroReady === 'function' && isKokoroReady() ? 'ready' : 'idle'
+  ); // 'idle' | 'downloading' | 'ready' | 'error'
+  const [kokoroProgress, setKokoroProgress] = useState({ percent: 0, status: '', file: '' });
+  const [kokoroConsentModalOpen, setKokoroConsentModalOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -435,6 +537,37 @@ export default function App() {
         return aEn - bEn || a.name.localeCompare(b.name);
       });
       setVoices(englishFirst);
+
+      // Automatically assign distinct default English system voices & Kokoro voices
+      if (englishFirst.length > 0) {
+        const englishOnly = englishFirst.filter((v) => v.lang.startsWith('en'));
+        const pool = englishOnly.length > 0 ? englishOnly : englishFirst;
+        setScripts((prev) =>
+          prev.map((sc) => {
+            const needsVoices = sc.characters.some((c) => !c.voiceURI);
+            if (!needsVoices) return sc;
+            return {
+              ...sc,
+              characters: sc.characters.map((c, idx) =>
+                c.voiceURI
+                  ? c
+                  : {
+                      ...c,
+                      voiceURI: pool[idx % pool.length]?.voiceURI || '',
+                      kokoroVoice:
+                        c.kokoroVoice ||
+                        KOKORO_ENGLISH_VOICES[idx % KOKORO_ENGLISH_VOICES.length]?.id ||
+                        'af_heart',
+                      pitch:
+                        c.pitch === 1.0
+                          ? Number((0.92 + (idx % 4) * 0.08).toFixed(2))
+                          : c.pitch,
+                    }
+              ),
+            };
+          })
+        );
+      }
     };
     loadVoices();
     window.speechSynthesis.onvoiceschanged = loadVoices;
@@ -513,16 +646,74 @@ export default function App() {
       message:
         'This will permanently delete all saved scripts, voice assignments, trouble-line flags, and progress from this browser. This cannot be undone!',
       confirmLabel: 'OK, Wipe All',
-      onConfirm: () => {
+      onConfirm: async () => {
+        try {
+          if (typeof clearKokoroCache === 'function') {
+            await clearKokoroCache();
+          }
+        } catch (err) {
+          console.warn('Cache cleanup warning:', err);
+        }
         localStorage.removeItem(STORAGE_KEY);
         localStorage.removeItem(CONSENT_KEY);
         setScripts([]);
         setActiveScriptId(null);
+        setKokoroStatus('idle');
+        setKokoroProgress({ percent: 0, status: '', file: '' });
         setConsent({ kokoroDownloadApproved: false, whisperMicApproved: false });
         setView('library');
         setPrivacyOpen(false);
         setConfirmDialog(null);
         showToast('All local data erased!', 'success');
+      },
+    });
+  };
+
+  // Phase 2: Download Kokoro-82M ONLY after explicit consent modal approval
+  const handleApproveKokoroDownload = async () => {
+    setKokoroConsentModalOpen(false);
+    setConsent((prev) => ({ ...prev, kokoroDownloadApproved: true }));
+    setKokoroStatus('downloading');
+    setKokoroProgress({ percent: 5, status: 'Initializing local WebGPU/WASM engine...', file: '' });
+
+    try {
+      await loadKokoroModel((progress) => {
+        setKokoroProgress({
+          percent: progress.percent ?? 0,
+          status: progress.status || 'Caching voice pack locally...',
+          file: progress.file || '',
+        });
+      });
+      setKokoroProgress({ percent: 100, status: 'Ready offline!', file: '' });
+      setKokoroStatus('ready');
+      showToast('Kokoro-82M voice pack ready offline!', 'success');
+    } catch (err) {
+      console.error('Kokoro load failed:', err);
+      setKokoroStatus('error');
+      showToast('Could not load Kokoro-82M. Using Browser TTS fallback.', 'error');
+    }
+  };
+
+  const handleDeleteKokoroCache = () => {
+    setConfirmDialog({
+      title: 'DELETE_AI_PACK.EXE',
+      headline: 'Delete Local AI Voice Pack?',
+      message:
+        'This frees ~92–326 MB of browser cache and unloads Kokoro-82M from memory. Your scripts and browser voices remain intact.',
+      confirmLabel: 'Delete Pack',
+      onConfirm: async () => {
+        try {
+          await clearKokoroCache();
+          setKokoroStatus('idle');
+          setKokoroProgress({ percent: 0, status: '', file: '' });
+          setConsent((prev) => ({ ...prev, kokoroDownloadApproved: false }));
+          showToast('Local AI voice pack deleted.', 'success');
+        } catch (err) {
+          console.error('Failed to clear Kokoro cache:', err);
+          showToast('Could not clear voice pack cache.', 'error');
+        } finally {
+          setConfirmDialog(null);
+        }
       },
     });
   };
@@ -648,7 +839,7 @@ export default function App() {
         <aside className="hidden lg:flex flex-col items-center gap-4 w-20 shrink-0 pt-2">
           <DesktopIcon
             icon={FolderOpen}
-            label="FILES"
+            label="LIBRARY"
             bg="bg-[#FFE08A]"
             active={view === 'library'}
             onClick={() => setView('library')}
@@ -715,6 +906,7 @@ export default function App() {
               case 'importer':
                 return (
                   <ScriptImporter
+                    voices={voices}
                     onSaveScript={(newScript) => {
                       setScripts((prev) => [newScript, ...prev]);
                       setActiveScriptId(newScript.id);
@@ -732,6 +924,10 @@ export default function App() {
                     voices={voices}
                     consent={consent}
                     setConsent={setConsent}
+                    kokoroStatus={kokoroStatus}
+                    kokoroProgress={kokoroProgress}
+                    onRequestKokoroDownload={() => setKokoroConsentModalOpen(true)}
+                    onDeleteKokoroCache={handleDeleteKokoroCache}
                     onUpdateScript={updateScript}
                     onGoToStudio={() => setView('studio')}
                     showToast={showToast}
@@ -743,6 +939,7 @@ export default function App() {
                   <RehearsalStudio
                     script={activeScript}
                     voices={voices}
+                    kokoroStatus={kokoroStatus}
                     onUpdateScript={updateScript}
                     onEditCast={() => setView('cast')}
                     showToast={showToast}
@@ -783,10 +980,20 @@ export default function App() {
         <PrivacyModal
           consent={consent}
           setConsent={setConsent}
+          kokoroStatus={kokoroStatus}
+          onDeleteKokoroCache={handleDeleteKokoroCache}
           onExportBackup={handleExportBackup}
           onWipeAll={handleWipeAllData}
           onClose={() => setPrivacyOpen(false)}
           scriptCount={scripts.length}
+        />
+      )}
+
+      {/* Phase 2: Kokoro-82M Consent Gate Popup */}
+      {kokoroConsentModalOpen && (
+        <KokoroConsentModal
+          onApprove={handleApproveKokoroDownload}
+          onClose={() => setKokoroConsentModalOpen(false)}
         />
       )}
 
@@ -919,7 +1126,7 @@ function LibraryDashboard({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b-[2px] border-dashed border-[#5B4250]/30">
           <div>
             <h1 className="text-2xl font-extrabold text-[#4A3842] tracking-tight">
-              Your Script Library
+              Script Library
             </h1>
             <p className="text-sm text-[#6E5664] mt-0.5">
               100% local & private. Saved inside your browser storage—pick a script to rehearse!
@@ -1076,7 +1283,7 @@ function LibraryDashboard({
 // VIEW 2: SCRIPT IMPORTER
 // ============================================================================
 
-function ScriptImporter({ onSaveScript, onCancel }) {
+function ScriptImporter({ voices = [], onSaveScript, onCancel }) {
   const [title, setTitle] = useState('');
   const [rawText, setRawText] = useState('');
   const fileInputRef = useRef(null);
@@ -1112,14 +1319,25 @@ function ScriptImporter({ onSaveScript, onCancel }) {
 
   const handleSave = () => {
     if (!parsed.scenes.length) return;
+    const englishOnly = voices.filter((v) => v.lang.startsWith('en'));
+    const voicePool = englishOnly.length > 0 ? englishOnly : voices;
+    const assignedCharacters = parsed.characters.map((ch, idx) => ({
+      ...ch,
+      voiceURI: voicePool[idx % Math.max(1, voicePool.length)]?.voiceURI || '',
+      kokoroVoice:
+        ch.kokoroVoice ||
+        KOKORO_ENGLISH_VOICES[idx % KOKORO_ENGLISH_VOICES.length]?.id ||
+        'af_heart',
+      pitch: Number((0.92 + (idx % 4) * 0.08).toFixed(2)),
+    }));
     const newScript = {
       id: `script-${Date.now()}`,
       title: title.trim() || 'Untitled Script',
       author: 'Local Import',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      myCharacter: parsed.characters[0]?.name || '',
-      characters: parsed.characters,
+      myCharacter: assignedCharacters[0]?.name || '',
+      characters: assignedCharacters,
       scenes: parsed.scenes,
     };
     onSaveScript(newScript);
@@ -1307,10 +1525,16 @@ function CastVoiceManager({
   voices,
   consent,
   setConsent,
+  kokoroStatus,
+  kokoroProgress,
+  onRequestKokoroDownload,
+  onDeleteKokoroCache,
   onUpdateScript,
   onGoToStudio,
   showToast,
 }) {
+  const [previewingChar, setPreviewingChar] = useState(null);
+
   const handleCharUpdate = (charName, patch) => {
     const updatedChars = script.characters.map((c) =>
       c.name === charName ? { ...c, ...patch } : c
@@ -1318,15 +1542,29 @@ function CastVoiceManager({
     onUpdateScript({ ...script, characters: updatedChars });
   };
 
-  const handlePreviewVoice = (char) => {
+  const handlePreviewVoice = async (char) => {
+    const sampleText = `Hello, I am reading the role of ${char.name.toLowerCase()}.`;
+
+    // Route through Kokoro-82M if active and enabled for this character
+    if (char.useKokoro && kokoroStatus === 'ready' && isKokoroReady()) {
+      try {
+        setPreviewingChar(char.name);
+        await speakWithKokoro(sampleText, char.kokoroVoice || 'af_heart', char.rate || 1.0);
+      } catch (err) {
+        console.error('Kokoro preview failed:', err);
+        showToast('Kokoro preview failed — falling back to Browser TTS.', 'error');
+      } finally {
+        setPreviewingChar(null);
+      }
+      return;
+    }
+
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       showToast('Speech synthesis is not supported on this device.', 'error');
       return;
     }
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(
-      `Hello, I am reading the role of ${char.name.toLowerCase()}.`
-    );
+    const utter = new SpeechSynthesisUtterance(sampleText);
     if (char.voiceURI) {
       const found = voices.find((v) => v.voiceURI === char.voiceURI);
       if (found) utter.voice = found;
@@ -1335,6 +1573,8 @@ function CastVoiceManager({
     utter.rate = char.rate;
     window.speechSynthesis.speak(utter);
   };
+
+  const kokoroReady = kokoroStatus === 'ready' && isKokoroReady();
 
   return (
     <RetroWindow title="CAST_VOICES.EXE" barColor="bg-[#C8C6FF]" icon={Users}>
@@ -1366,8 +1606,109 @@ function CastVoiceManager({
         <div className="rounded-xl bg-[#B8F2E6]/50 border-[2.5px] border-[#5B4250] px-4 py-3 flex items-start gap-3 text-sm text-[#4A3842]">
           <ShieldCheck className="w-5 h-5 shrink-0 mt-0.5 stroke-[2.5]" />
           <p>
-            <strong>100% Local Speech Engine:</strong> All voices run directly on your device via your browser’s built-in <code className="font-mono font-bold px-1 rounded bg-[#FFFDF9] border border-[#5B4250]/40">SpeechSynthesis</code> API. No script text ever leaves this browser.
+            <strong>100% Local Speech Engine:</strong> Both your browser’s built-in <code className="font-mono font-bold px-1 rounded bg-[#FFFDF9] border border-[#5B4250]/40">SpeechSynthesis</code> and optional <strong>Kokoro-82M</strong> AI voices run entirely on your device. No script text ever leaves this browser.
           </p>
+        </div>
+
+        {/* Phase 2: AI_VOICE_PACK.EXE Status & Opt-In Banner */}
+        <div className="rounded-2xl bg-[#F6F5FF] border-[2.5px] border-[#5B4250] shadow-[3px_3px_0px_#5B4250] overflow-hidden">
+          <div className="px-3.5 py-2 bg-[#C8C6FF] border-b-[2.5px] border-[#5B4250] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-mono font-bold text-xs uppercase text-[#4A3842]">
+              <Cpu className="w-4 h-4 stroke-[2.5]" />
+              <span>AI_VOICE_PACK.EXE · KOKORO-82M</span>
+            </div>
+            <span
+              className={`font-mono font-bold text-[10px] uppercase px-2 py-0.5 rounded-md border-[2px] border-[#5B4250] ${
+                kokoroStatus === 'ready'
+                  ? 'bg-[#B8F2E6]'
+                  : kokoroStatus === 'downloading'
+                  ? 'bg-[#FFE08A]'
+                  : kokoroStatus === 'error'
+                  ? 'bg-[#FFC2D4]'
+                  : 'bg-[#FFFDF9]'
+              }`}
+            >
+              {kokoroStatus === 'ready'
+                ? 'READY OFFLINE'
+                : kokoroStatus === 'downloading'
+                ? `CACHING ${kokoroProgress.percent}%`
+                : kokoroStatus === 'error'
+                ? 'FALLBACK MODE'
+                : 'OPT-IN · LOCAL ONLY'}
+            </span>
+          </div>
+
+          <div className="p-4 space-y-3">
+            {kokoroStatus === 'idle' && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs sm:text-sm text-[#4A3842] leading-relaxed">
+                  Upgrade from system voices to <strong>12 curated human-like English AI voices</strong> (US &amp; UK) powered locally by WebGPU/WASM. One-time ~92 MB browser cache.
+                </p>
+                <RetroButton
+                  onClick={onRequestKokoroDownload}
+                  color="bg-[#FFE08A]"
+                  hoverColor="hover:bg-[#ffd564]"
+                  className="px-4 py-2 shrink-0 text-[11px] sm:text-xs"
+                >
+                  <Download className="w-4 h-4 stroke-[2.5]" />
+                  <span>Download Kokoro-82M (~92 MB · Local Only)</span>
+                </RetroButton>
+              </div>
+            )}
+
+            {kokoroStatus === 'downloading' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 font-mono font-bold text-xs text-[#4A3842]">
+                  <span className="flex items-center gap-1.5 truncate">
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span className="truncate">{kokoroProgress.status || 'Downloading voice pack...'}</span>
+                  </span>
+                  <span className="shrink-0">{kokoroProgress.percent}%</span>
+                </div>
+                <RetroProgressBar percent={kokoroProgress.percent} />
+                {kokoroProgress.file && (
+                  <p className="font-mono text-[10px] text-[#6E5664] truncate">
+                    {kokoroProgress.file}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {kokoroStatus === 'ready' && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-medium text-[#4A3842]">
+                  <Zap className="w-4 h-4 text-[#4A3842] shrink-0 stroke-[2.5]" />
+                  <span>
+                    <strong>Kokoro-82M is ready offline!</strong> Toggle any character below between Browser Voice and AI Voice.
+                  </span>
+                </div>
+                <RetroButton
+                  onClick={onDeleteKokoroCache}
+                  color="bg-[#FFC2D4]"
+                  hoverColor="hover:bg-[#ffadc5]"
+                  className="px-3 py-1.5 text-[11px] shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span>Delete Pack</span>
+                </RetroButton>
+              </div>
+            )}
+
+            {kokoroStatus === 'error' && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs sm:text-sm text-[#4A3842]">
+                  Could not initialize Kokoro-82M in this browser (e.g., <code className="font-mono">kokoro-js</code> not installed or low tab memory). OffBook stays smoothly on Browser TTS.
+                </p>
+                <RetroButton
+                  onClick={onRequestKokoroDownload}
+                  color="bg-[#FFE08A]"
+                  className="px-3.5 py-1.5 text-[11px] shrink-0"
+                >
+                  Retry Download
+                </RetroButton>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Character Voice Cards */}
@@ -1375,6 +1716,7 @@ function CastVoiceManager({
           {script.characters.map((char) => {
             const col = CHARACTER_COLORS[char.colorIndex % CHARACTER_COLORS.length];
             const isMe = script.myCharacter === char.name;
+            const usingKokoro = Boolean(char.useKokoro && kokoroReady);
             return (
               <div
                 key={char.name}
@@ -1398,33 +1740,87 @@ function CastVoiceManager({
                     </RetroButton>
                     <RetroButton
                       onClick={() => handlePreviewVoice(char)}
+                      disabled={previewingChar === char.name}
                       color="bg-[#B5E2FA]"
                       hoverColor="hover:bg-[#9ad6f7]"
                       className="px-2.5 py-1 text-[11px]"
                     >
-                      <Volume2 className="w-3.5 h-3.5 stroke-[2.5]" />
-                      <span>TEST</span>
+                      {previewingChar === char.name ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5 stroke-[2.5]" />
+                      )}
+                      <span>{previewingChar === char.name ? '...' : 'TEST'}</span>
                     </RetroButton>
                   </div>
                 </div>
 
-                <div>
-                  <label className="block font-mono font-bold text-[11px] uppercase text-[#6E5664] mb-1">
-                    Local Voice
-                  </label>
-                  <select
-                    value={char.voiceURI}
-                    onChange={(e) => handleCharUpdate(char.name, { voiceURI: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border-[2px] border-[#5B4250] text-[#4A3842] text-sm font-medium focus:outline-none"
+                {/* Engine Toggle: Browser vs Kokoro AI */}
+                <div className="flex items-center gap-1 bg-[#F4EFF2] p-1 rounded-xl border-[2px] border-[#5B4250]">
+                  <button
+                    onClick={() => handleCharUpdate(char.name, { useKokoro: false })}
+                    className={`flex-1 py-1 rounded-lg font-mono font-bold text-[10px] uppercase transition-all cursor-pointer ${
+                      !char.useKokoro
+                        ? 'bg-[#B5E2FA] text-[#4A3842] border-[2px] border-[#5B4250]'
+                        : 'text-[#6E5664] border-[2px] border-transparent'
+                    }`}
                   >
-                    <option value="">System Default English Voice</option>
-                    {voices.map((v) => (
-                      <option key={v.voiceURI} value={v.voiceURI}>
-                        {v.name} ({v.lang})
-                      </option>
-                    ))}
-                  </select>
+                    Browser Voice
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (!kokoroReady) {
+                        onRequestKokoroDownload();
+                        return;
+                      }
+                      handleCharUpdate(char.name, { useKokoro: true });
+                    }}
+                    className={`flex-1 py-1 rounded-lg font-mono font-bold text-[10px] uppercase transition-all cursor-pointer ${
+                      char.useKokoro && kokoroReady
+                        ? 'bg-[#C8C6FF] text-[#4A3842] border-[2px] border-[#5B4250]'
+                        : 'text-[#6E5664] border-[2px] border-transparent'
+                    }`}
+                  >
+                    {kokoroReady ? 'Kokoro AI ★' : 'Kokoro AI (Locked)'}
+                  </button>
                 </div>
+
+                {usingKokoro ? (
+                  <div>
+                    <label className="block font-mono font-bold text-[11px] uppercase text-[#6E5664] mb-1">
+                      Kokoro-82M English Voice
+                    </label>
+                    <select
+                      value={char.kokoroVoice || 'af_heart'}
+                      onChange={(e) => handleCharUpdate(char.name, { kokoroVoice: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-[#F6F5FF] border-[2px] border-[#5B4250] text-[#4A3842] text-sm font-medium focus:outline-none"
+                    >
+                      {KOKORO_ENGLISH_VOICES.map((kv) => (
+                        <option key={kv.id} value={kv.id}>
+                          {kv.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block font-mono font-bold text-[11px] uppercase text-[#6E5664] mb-1">
+                      Local Browser Voice
+                    </label>
+                    <select
+                      value={char.voiceURI}
+                      onChange={(e) => handleCharUpdate(char.name, { voiceURI: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border-[2px] border-[#5B4250] text-[#4A3842] text-sm font-medium focus:outline-none"
+                    >
+                      <option value="">System Default English Voice</option>
+                      {voices.map((v) => (
+                        <option key={v.voiceURI} value={v.voiceURI}>
+                          {v.name} ({v.lang})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-4">
                   <div>
@@ -1437,11 +1833,12 @@ function CastVoiceManager({
                       min="0.7"
                       max="1.4"
                       step="0.02"
+                      disabled={usingKokoro}
                       value={char.pitch}
                       onChange={(e) =>
                         handleCharUpdate(char.name, { pitch: parseFloat(e.target.value) })
                       }
-                      className="w-full accent-[#5B4250]"
+                      className="w-full accent-[#5B4250] disabled:opacity-40"
                     />
                   </div>
                   <div>
@@ -1467,59 +1864,31 @@ function CastVoiceManager({
           })}
         </div>
 
-        {/* Phase 2 & 3 Consent Gate Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-          <div className="rounded-2xl bg-[#F6F5FF] border-[2.5px] border-dashed border-[#5B4250] p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-mono font-bold text-xs uppercase text-[#4A3842]">
-                <Cpu className="w-4 h-4 stroke-[2.5]" />
-                <span>Phase 2: Kokoro-82M</span>
-              </div>
-              <span className="font-mono font-bold text-[10px] uppercase px-2 py-0.5 rounded-md bg-[#C8C6FF] border border-[#5B4250]">
-                Consent Gate
-              </span>
+        {/* Phase 3 Consent Gate Card */}
+        <div className="rounded-2xl bg-[#FFFBEF] border-[2.5px] border-dashed border-[#5B4250] p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-mono font-bold text-xs uppercase text-[#4A3842]">
+              <Mic className="w-4 h-4 stroke-[2.5]" />
+              <span>Phase 3: Whisper Voice Check</span>
             </div>
-            <p className="text-xs text-[#6E5664] leading-relaxed">
-              Optional ultra-realistic human-like English voices running locally via WebGPU/WASM (~92–326 MB one-time browser cache). Zero script text leaves your device.
-            </p>
-            <label className="flex items-center gap-2 text-xs font-medium text-[#4A3842] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={consent.kokoroDownloadApproved}
-                onChange={(e) =>
-                  setConsent((prev) => ({ ...prev, kokoroDownloadApproved: e.target.checked }))
-                }
-                className="w-4 h-4 accent-[#5B4250]"
-              />
-              <span>Allow optional local AI voice download when Phase 2 launches.</span>
-            </label>
+            <span className="font-mono font-bold text-[10px] uppercase px-2 py-0.5 rounded-md bg-[#FFE08A] border border-[#5B4250]">
+              Consent Gate
+            </span>
           </div>
-
-          <div className="rounded-2xl bg-[#FFFBEF] border-[2.5px] border-dashed border-[#5B4250] p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-mono font-bold text-xs uppercase text-[#4A3842]">
-                <Mic className="w-4 h-4 stroke-[2.5]" />
-                <span>Phase 3: Whisper Check</span>
-              </div>
-              <span className="font-mono font-bold text-[10px] uppercase px-2 py-0.5 rounded-md bg-[#FFE08A] border border-[#5B4250]">
-                Consent Gate
-              </span>
-            </div>
-            <p className="text-xs text-[#6E5664] leading-relaxed">
-              Optional offline voice recognition to check your lines aloud. Audio is processed strictly in RAM and discarded immediately—never recorded or uploaded.
-            </p>
-            <label className="flex items-center gap-2 text-xs font-medium text-[#4A3842] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={consent.whisperMicApproved}
-                onChange={(e) =>
-                  setConsent((prev) => ({ ...prev, whisperMicApproved: e.target.checked }))
-                }
-                className="w-4 h-4 accent-[#5B4250]"
-              />
-              <span>Allow local-only mic checks when I enable Test Mode in Phase 3.</span>
-            </label>
-          </div>
+          <p className="text-xs text-[#6E5664] leading-relaxed">
+            Optional offline voice recognition to check your lines aloud. Audio is processed strictly in RAM and discarded immediately—never recorded or uploaded.
+          </p>
+          <label className="flex items-center gap-2 text-xs font-medium text-[#4A3842] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={consent.whisperMicApproved}
+              onChange={(e) =>
+                setConsent((prev) => ({ ...prev, whisperMicApproved: e.target.checked }))
+              }
+              className="w-4 h-4 accent-[#5B4250]"
+            />
+            <span>Allow local-only mic checks when I enable Test Mode in Phase 3.</span>
+          </label>
         </div>
       </div>
     </RetroWindow>
@@ -1530,9 +1899,10 @@ function CastVoiceManager({
 // VIEW 4: REHEARSAL STUDIO
 // ============================================================================
 
-function RehearsalStudio({ script, voices, onUpdateScript, onEditCast, showToast }) {
+function RehearsalStudio({ script, voices, kokoroStatus, onUpdateScript, onEditCast, showToast }) {
   const [selectedSceneId, setSelectedSceneId] = useState(script.scenes[0]?.id || 'ALL');
   const [mode, setMode] = useState('prompted'); // 'read' | 'prompted' | 'blind'
+  const [autoAdvance, setAutoAdvance] = useState(true); // true = Auto-Continue, false = Manual Done
   const [cueFocus, setCueFocus] = useState(false);
   const [stageDirections, setStageDirections] = useState('silent'); // 'read' | 'silent' | 'hide'
   const [paceMultiplier, setPaceMultiplier] = useState(1.0);
@@ -1670,6 +2040,9 @@ function RehearsalStudio({ script, voices, onUpdateScript, onEditCast, showToast
           if (prev <= 1) {
             clearInterval(timerRef.current);
             timerRef.current = null;
+            if (autoAdvance) {
+              setTimeout(() => handleNextLine(), 50);
+            }
             return 0;
           }
           return prev - 1;
@@ -1678,8 +2051,17 @@ function RehearsalStudio({ script, voices, onUpdateScript, onEditCast, showToast
       return () => clearPauseTimer();
     }
 
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
+    let cancelled = false;
+    const advanceToNext = () => {
+      if (cancelled || !isPlaying) return;
+      if (currentIndex < activeLines.length - 1) {
+        setIsRevealed(false);
+        setCurrentIndex((i) => i + 1);
+      } else {
+        setIsPlaying(false);
+        showToast('Scene complete!', 'success');
+      }
+    };
 
     let textToSpeak = currentLine.text;
     const nextLine = activeLines[currentIndex + 1];
@@ -1693,37 +2075,50 @@ function RehearsalStudio({ script, voices, onUpdateScript, onEditCast, showToast
       textToSpeak = getLastWords(currentLine.text, 5);
     }
 
-    const utter = new SpeechSynthesisUtterance(textToSpeak);
-    if (currentLine.type === 'dialogue') {
-      const charObj = script.characters.find((c) => c.name === currentLine.character);
-      if (charObj) {
-        if (charObj.voiceURI) {
-          const found = voices.find((v) => v.voiceURI === charObj.voiceURI);
-          if (found) utter.voice = found;
+    const speakWithBrowserFallback = () => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(textToSpeak);
+      if (currentLine.type === 'dialogue') {
+        const charObj = script.characters.find((c) => c.name === currentLine.character);
+        if (charObj) {
+          if (charObj.voiceURI) {
+            const found = voices.find((v) => v.voiceURI === charObj.voiceURI);
+            if (found) utter.voice = found;
+          }
+          utter.pitch = charObj.pitch;
+          utter.rate = charObj.rate;
         }
-        utter.pitch = charObj.pitch;
-        utter.rate = charObj.rate;
+      } else {
+        utter.pitch = 0.92;
+        utter.rate = 0.95;
       }
-    } else {
-      utter.pitch = 0.92;
-      utter.rate = 0.95;
-    }
-
-    utter.onend = () => {
-      if (isPlaying) {
-        if (currentIndex < activeLines.length - 1) {
-          setIsRevealed(false);
-          setCurrentIndex((i) => i + 1);
-        } else {
-          setIsPlaying(false);
-          showToast('Scene complete!', 'success');
-        }
-      }
+      utter.onend = advanceToNext;
+      window.speechSynthesis.speak(utter);
     };
 
-    window.speechSynthesis.speak(utter);
-    return () => window.speechSynthesis.cancel();
-  }, [isPlaying, currentIndex, currentLine, mode, isMyLine, cueFocus, stageDirections, paceMultiplier]);
+    const charObj =
+      currentLine.type === 'dialogue'
+        ? script.characters.find((c) => c.name === currentLine.character)
+        : null;
+
+    if (charObj?.useKokoro && kokoroStatus === 'ready' && isKokoroReady()) {
+      speakWithKokoro(textToSpeak, charObj.kokoroVoice || 'af_heart', charObj.rate || 1.0)
+        .then(advanceToNext)
+        .catch(() => {
+          if (!cancelled) speakWithBrowserFallback();
+        });
+    } else {
+      speakWithBrowserFallback();
+    }
+
+    return () => {
+      cancelled = true;
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [isPlaying, currentIndex, currentLine, mode, isMyLine, autoAdvance, cueFocus, stageDirections, paceMultiplier, kokoroStatus]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -1810,6 +2205,15 @@ function RehearsalStudio({ script, voices, onUpdateScript, onEditCast, showToast
                 </button>
               ))}
             </div>
+
+            <RetroButton
+              onClick={() => setAutoAdvance((a) => !a)}
+              color={autoAdvance ? 'bg-[#B8F2E6]' : 'bg-[#FFFDF9]'}
+              className="px-3 py-1.5 text-[11px]"
+              title="Toggle between Auto-Continue and Manual Done button"
+            >
+              <span>{autoAdvance ? 'Auto-Next: ON' : 'Manual: Done'}</span>
+            </RetroButton>
 
             <RetroButton
               onClick={() => setShowSettingsDrawer((s) => !s)}
@@ -1925,8 +2329,12 @@ function RehearsalStudio({ script, voices, onUpdateScript, onEditCast, showToast
                 key={ln.id}
                 ref={isActive ? activeLineRef : null}
                 onClick={() => {
-                  setCurrentIndex(idx);
-                  setIsRevealed(false);
+                  if (isActive && isUserTurn && mode === 'prompted') {
+                    setIsRevealed((r) => !r);
+                  } else {
+                    setCurrentIndex(idx);
+                    setIsRevealed(isUserTurn && mode === 'prompted');
+                  }
                 }}
                 className={`rounded-2xl p-4 sm:p-5 border-[2.5px] border-[#5B4250] cursor-pointer transition-all ${
                   isActive
@@ -2045,7 +2453,16 @@ function RehearsalStudio({ script, voices, onUpdateScript, onEditCast, showToast
 // PRIVACY & DATA MODAL
 // ============================================================================
 
-function PrivacyModal({ consent, setConsent, onExportBackup, onWipeAll, onClose, scriptCount }) {
+function PrivacyModal({
+  consent,
+  setConsent,
+  kokoroStatus,
+  onDeleteKokoroCache,
+  onExportBackup,
+  onWipeAll,
+  onClose,
+  scriptCount,
+}) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#4A3842]/45 backdrop-blur-[2px]">
       <RetroWindow
@@ -2073,7 +2490,7 @@ function PrivacyModal({ consent, setConsent, onExportBackup, onWipeAll, onClose,
         {/* Consent Preferences */}
         <div className="space-y-2.5">
           <h3 className="font-mono font-bold text-xs uppercase tracking-wider text-[#6E5664]">
-            Future Local AI Consent Gates
+            Local AI Consent Gates
           </h3>
           <label className="flex items-start gap-3 p-3 rounded-xl bg-[#F6F5FF] border-[2px] border-[#5B4250] cursor-pointer">
             <input
@@ -2103,6 +2520,28 @@ function PrivacyModal({ consent, setConsent, onExportBackup, onWipeAll, onClose,
           </label>
         </div>
 
+        {/* Delete Local AI Voice Pack */}
+        <div className="rounded-xl bg-[#FFF9FB] border-[2px] border-[#5B4250] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="text-xs text-[#4A3842]">
+            <div className="font-mono font-bold uppercase">Local AI Voice Pack Cache</div>
+            <div className="text-[#6E5664]">
+              {kokoroStatus === 'ready'
+                ? 'Kokoro-82M is currently cached in this browser.'
+                : 'No Kokoro-82M model cached right now.'}
+            </div>
+          </div>
+          <RetroButton
+            onClick={onDeleteKokoroCache}
+            disabled={kokoroStatus !== 'ready'}
+            color="bg-[#C8C6FF]"
+            hoverColor="hover:bg-[#b8b5ff]"
+            className="px-3 py-1.5 text-[11px] shrink-0"
+          >
+            <Trash2 className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>Delete Local AI Voice Pack</span>
+          </RetroButton>
+        </div>
+
         {/* Backup & Wipe */}
         <div className="pt-3 border-t-[2px] border-dashed border-[#5B4250]/30 flex flex-col sm:flex-row gap-3">
           <RetroButton
@@ -2123,6 +2562,62 @@ function PrivacyModal({ consent, setConsent, onExportBackup, onWipeAll, onClose,
             <Trash2 className="w-4 h-4 stroke-[2.5]" />
             <span>Wipe All Data</span>
           </RetroButton>
+        </div>
+      </RetroWindow>
+    </div>
+  );
+}
+
+// ============================================================================
+// PHASE 2: KOKORO-82M CONSENT GATE POPUP
+// ============================================================================
+
+function KokoroConsentModal({ onApprove, onClose }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#4A3842]/45 backdrop-blur-[2px]">
+      <RetroWindow
+        title="AI_VOICE_PACK.EXE · CONSENT"
+        barColor="bg-[#C8C6FF]"
+        icon={Cpu}
+        onClose={onClose}
+        className="w-full max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-xl bg-[#FFE08A] border-[2.5px] border-[#5B4250] flex items-center justify-center shrink-0">
+              <Cpu className="w-6 h-6 text-[#4A3842] stroke-[2.5]" />
+            </div>
+            <div>
+              <h3 className="font-bold text-lg text-[#4A3842]">
+                Download Kokoro-82M Locally?
+              </h3>
+              <p className="text-xs text-[#6E5664] mt-1 leading-relaxed">
+                This downloads the open-source Kokoro-82M English voice model (~92 MB quantized WASM / ~326 MB WebGPU) into your browser cache.
+              </p>
+            </div>
+          </div>
+
+          <ul className="rounded-xl bg-[#E8FBF6] border-[2px] border-[#5B4250] p-3.5 space-y-1.5 text-xs text-[#4A3842] list-disc pl-6">
+            <li><strong>100% Local Execution:</strong> Runs inside your browser via WebGPU/WASM.</li>
+            <li><strong>Zero Cloud Transmission:</strong> Script text is never sent to any server.</li>
+            <li><strong>Ephemeral RAM Audio:</strong> Generated voice clips play in memory and are immediately discarded.</li>
+            <li><strong>Removable Anytime:</strong> Delete the cached pack in <code className="font-mono font-bold">PRIVACY_GUARD.EXE</code>.</li>
+          </ul>
+
+          <div className="flex justify-end gap-2.5 pt-1">
+            <RetroButton onClick={onClose} color="bg-[#FFFDF9]" className="px-4 py-2">
+              Cancel
+            </RetroButton>
+            <RetroButton
+              onClick={onApprove}
+              color="bg-[#B8F2E6]"
+              hoverColor="hover:bg-[#9eead9]"
+              className="px-4 py-2"
+            >
+              <Download className="w-4 h-4 stroke-[2.5]" />
+              <span>Approve &amp; Download</span>
+            </RetroButton>
+          </div>
         </div>
       </RetroWindow>
     </div>
