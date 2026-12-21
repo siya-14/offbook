@@ -473,6 +473,28 @@ function calculateProgress(script) {
   return Math.round((practiced / total) * 100);
 }
 
+const FUNKY_VOICE_PATTERN =
+  /\b(bells|boing|bubbles|cellos|bahh|bad news|good news|deranged|hysterical|jester|organ|pipe organ|trinoids|whisper|wobble|zarvox|supernova|eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley)\b/i;
+const ENHANCED_VOICE_PATTERN = /\b(enhanced|premium)\b/i;
+const PREFERRED_STANDARD_VOICE_PATTERN =
+  /\b(daniel|albert|samantha|karen|moira|tessa|alex|rishi|oliver|serena|kate|arthur|aaron|nicky|martha|gordon|david|zira|mark|george|hazel|susan|tom|lee|fiona)\b/i;
+
+function getStandardEnglishVoicePool(voices) {
+  if (!Array.isArray(voices) || voices.length === 0) return [];
+  const englishOnly = voices.filter((v) => v.lang && v.lang.startsWith('en'));
+  const base = englishOnly.length > 0 ? englishOnly : voices;
+  const noFunky = base.filter((v) => !FUNKY_VOICE_PATTERN.test(v.name));
+  const standardOnly = noFunky.filter((v) => !ENHANCED_VOICE_PATTERN.test(v.name));
+  const pool = standardOnly.length > 0 ? standardOnly : noFunky.length > 0 ? noFunky : base;
+
+  return [...pool].sort((a, b) => {
+    const aPref = PREFERRED_STANDARD_VOICE_PATTERN.test(a.name) ? 0 : 1;
+    const bPref = PREFERRED_STANDARD_VOICE_PATTERN.test(b.name) ? 0 : 1;
+    return aPref - bPref || a.name.localeCompare(b.name);
+  });
+}
+
+
 // ============================================================================
 // MAIN APP COMPONENT
 // ============================================================================
@@ -548,8 +570,7 @@ export default function App() {
 
       // Automatically assign distinct default English system voices & Kokoro voices
       if (englishFirst.length > 0) {
-        const englishOnly = englishFirst.filter((v) => v.lang.startsWith('en'));
-        const pool = englishOnly.length > 0 ? englishOnly : englishFirst;
+        const pool = getStandardEnglishVoicePool(englishFirst);
         setScripts((prev) =>
           prev.map((sc) => {
             const needsVoices = sc.characters.some((c) => !c.voiceURI);
@@ -1424,8 +1445,7 @@ function ScriptImporter({ voices = [], onSaveScript, onCancel }) {
 
   const handleSave = () => {
     if (!parsed.scenes.length) return;
-    const englishOnly = voices.filter((v) => v.lang.startsWith('en'));
-    const voicePool = englishOnly.length > 0 ? englishOnly : voices;
+    const voicePool = getStandardEnglishVoicePool(voices);
     const assignedCharacters = parsed.characters.map((ch, idx) => ({
       ...ch,
       voiceURI: voicePool[idx % Math.max(1, voicePool.length)]?.voiceURI || '',
